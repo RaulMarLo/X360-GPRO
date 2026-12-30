@@ -1,13 +1,14 @@
 // Wheel probe: records how a Logitech wheel looks to the Xbox 360.
 //
 // It opens the wheel's interfaces, reads their descriptors and input reports,
-// and checks whether the motor endpoint can be opened. It NEVER queues a
-// transfer on an output endpoint and never sends a SET request, so it cannot
-// move the motor or change a setting.
+// and opens the motor endpoint. Nothing in this file sends to that endpoint;
+// only motor.cpp does, while A is held on the wheel. No SET request is ever
+// sent, so no setting of the wheel is changed.
 //
 // Rules inherited from hidforge360, learned on real consoles: no allocation in
 // the USB callbacks, transfer blocks never move, nothing of ours at TRB + 0x1C.
 #include "probe.h"
+#include "motor.h"
 
 UsbApi g_usb;
 
@@ -73,12 +74,17 @@ struct Slot {
 	DWORD lastLine;
 	DWORD lastLength;
 	BYTE last[64];
+	WORD product;
+	BYTE paddles;        // bit 0 right, bit 1 left
+	DWORD rightPresses;
+	DWORD leftPresses;
 };
 
 // Aligned so that no transfer block or buffer crosses a page.
 static HidExtension g_ext[SLOT_COUNT] __attribute__((aligned(256)));
 static OutBlock g_out[SLOT_COUNT] __attribute__((aligned(256)));
 static BYTE g_report[SLOT_COUNT][REPORT_SIZE] __attribute__((aligned(4096)));
+static BYTE g_outReport[SLOT_COUNT][64] __attribute__((aligned(256)));
 static BYTE g_descriptor[SLOT_COUNT][DESCRIPTOR_SIZE] __attribute__((aligned(4096)));
 static Slot g_slots[SLOT_COUNT];
 static volatile LONG g_controlBusy;
@@ -199,10 +205,10 @@ static void LogReport(DWORD slot, const BYTE* data, DWORD length) {
 	if (!first && !any)
 		return;
 
-	// The first bytes hold the buttons on these wheels: log those quickly, and
+	// The first bytes hold the buttons on these wheels: log every change, and
 	// axis movement four times a second.
 	DWORD now = GetTickCount();
-	DWORD wait = buttons ? 20 : 250;
+	DWORD wait = buttons ? 0 : 250;
 	if (!first && (DWORD)(now - s->lastLine) < wait)
 		return;
 	// Interface 0 is the joystick; the others must not fill the log.
@@ -218,6 +224,32 @@ static void LogReport(DWORD slot, const BYTE* data, DWORD length) {
 		LOG("input slot %u: line limit reached\n", slot);
 }
 
+static bool IsPro(WORD product) {
+	return product == 0xC272 || product == 0xC268;
+}
+
+// Counts every paddle pull, whatever the log limits do.
+static void WatchPaddles(DWORD slot, const BYTE* data, DWORD length) {
+	Slot* s = &g_slots[slot];
+	if (s->interfaceNumber != 0 || length < 11)
+		return;
+	// PRO mode has no report id, G923 mode has one: buttons 5 and 6 (right and
+	// left paddle) are the lowest bits of the second button byte.
+	BYTE now = (length >= 30 ? data[1] : data[2]) & 3;
+	BYTE pressed = now & ~s->paddles;
+	s->paddles = now;
+	if (pressed & 1) {
+		s->rightPresses++;
+		if (s->rightPresses <= 20)
+			LOG("paddle: RIGHT pull %u\n", s->rightPresses);
+	}
+	if (pressed & 2) {
+		s->leftPresses++;
+		if (s->leftPresses <= 20)
+			LOG("paddle: LEFT pull %u\n", s->leftPresses);
+	}
+}
+
 static int InputComplete(void* trb, int status) {
 	HidExtension* ext = (HidExtension*)((BYTE*)trb - __builtin_offsetof(HidExtension, in));
 	DWORD slot = (DWORD)(ext - g_ext);
@@ -227,7 +259,10 @@ static int InputComplete(void* trb, int status) {
 	if (!s->node || ext->cleanedUp)
 		return 0;
 
+	bool joystick = s->interfaceNumber == 0 && IsPro(s->product);
 	if (status != 0) {
+		if (joystick)
+			MotorAbort("input failed");
 		s->errors++;
 		if (s->errors <= 3)
 			LOG("input slot %u: transfer status %08x\n", slot, (DWORD)status);
@@ -241,8 +276,12 @@ static int InputComplete(void* trb, int status) {
 		DWORD length = ext->inBytes;
 		if (length > ext->in.length)
 			length = ext->in.length;
-		if (length)
+		if (length) {
+			WatchPaddles(slot, g_report[slot], length);
+			if (joystick)
+				MotorInput(g_report[slot], length);
 			LogReport(slot, g_report[slot], length);
+		}
 	}
 	return g_usb.queueTransfer(s->node, &ext->in);
 }
@@ -313,6 +352,7 @@ bool ProbeAddDevice(UsbNode* node, int* result) {
 	HidExtension* ext = &g_ext[slot];
 	s->used = 1;
 	s->interfaceNumber = itf[2];
+	s->product = product;
 	LOG("slot %u = interface %u\n", slot, (DWORD)itf[2]);
 
 	// Same field values as hiddriver360, whose devices the kernel accepts.
@@ -331,13 +371,17 @@ bool ProbeAddDevice(UsbNode* node, int* result) {
 	if (NT_ERROR(*result))
 		return true;
 
-	// The question this plugin exists for: can the motor endpoint be opened?
-	// It is opened and then left alone.
 	const BYTE* out = g_usb.getEndpointDescriptor(node, 0, USB_TYPE_INTERRUPT, USB_OUT);
 	if (Readable(out, 7)) {
 		int status = g_usb.openEndpoint(node, USB_TYPE_INTERRUPT, out[2], Le16(out + 4) & 0x7FF, out[6], &g_out[slot].trb);
 		LOG("slot %u OUTPUT endpoint %02x (packet %u, interval %u): open status %08x%s\n", slot, (DWORD)out[2],
 			(DWORD)(Le16(out + 4) & 0x7FF), (DWORD)out[6], (DWORD)status, NT_ERROR(status) ? " FAILED" : " OK");
+		if (!NT_ERROR(status) && itf[2] == 2 && (Le16(out + 4) & 0x7FF) == 64) {
+			if (IsPro(product))
+				MotorAttach(node, &g_out[slot].trb, g_outReport[slot]);
+			else
+				LOG("motor: test only runs in PRO mode, not with this id\n");
+		}
 	}
 	else {
 		LOG("slot %u: no output endpoint\n", slot);
@@ -382,6 +426,11 @@ bool ProbeRemoveDevice(UsbNode* node) {
 	for (DWORD i = 0; i < SLOT_COUNT; i++) {
 		if (g_slots[i].node != node)
 			continue;
+		if (g_slots[i].interfaceNumber == 0) {
+			MotorAbort("unplugged");
+			LOG("paddle: total RIGHT %u, LEFT %u\n", g_slots[i].rightPresses, g_slots[i].leftPresses);
+		}
+		MotorDetach(node);
 		LOG("slot %u removed after %u reports\n", i, g_slots[i].reports);
 		// As hiddriver360 does: mark it and let go. The slot is not reused, so
 		// a late callback can never reach a transfer block in use by another.

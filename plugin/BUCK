@@ -5,6 +5,7 @@ xbox360_c_title(
     srcs = [
         "main.cpp",
         "probe.cpp",
+        "motor.cpp",
         "detours_data.cpp",
         "shim.cpp",
         "tramp.S",

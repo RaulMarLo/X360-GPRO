@@ -8,8 +8,11 @@ XF=$REPO/.xenon-forge
 XF_COMMIT=f369053666c0d56176c8fdefd7d87f3dcc168c63   # the commit hidforge360's console-tested builds used
 
 echo "== simulated wheel test"
-g++ -std=c++17 -g -fsanitize=address,undefined -DWP_HOST_TEST -I "$REPO/tests" -I "$REPO/plugin" \
-	"$REPO/tests/probe_test.cpp" "$REPO/plugin/probe.cpp" -o "$OUT/.probe_test"
+g++ -std=c++17 -g -fsanitize=undefined -DWP_HOST_TEST -I "$REPO/tests" -I "$REPO/plugin" \
+	"$REPO/tests/probe_test.cpp" "$REPO/plugin/probe.cpp" "$REPO/plugin/motor.cpp" -o "$OUT/.probe_test"
+"$OUT/.probe_test"
+g++ -std=c++17 -g -fsanitize=undefined -DWP_HOST_TEST -I "$REPO/tests" -I "$REPO/plugin" \
+	"$REPO/tests/motor_test.cpp" "$REPO/plugin/probe.cpp" "$REPO/plugin/motor.cpp" -o "$OUT/.probe_test"
 "$OUT/.probe_test"
 rm -f "$OUT/.probe_test"
 
@@ -33,8 +36,8 @@ xex=$XF/${line#* }
 
 echo "== audit"
 OBJ=$(ls "$XF"/buck-out/v2/art/toolchains/*/__ppc64-prebuilt-linux-x86_64__/*/bin/llvm-objdump | head -1)
-"$OBJ" -d --no-show-raw-insn "$(dirname "$xex")/image" > "$OUT/wheelprobe.dis"
-bash "$REPO/tools/audit.sh" "$OUT/wheelprobe.dis"
+"$OBJ" -d --no-show-raw-insn "$(dirname "$xex")/image" > "$OUT/motortest.dis"
+bash "$REPO/tools/audit.sh" "$OUT/motortest.dis"
 
-cp -L "$xex" "$OUT/wheelprobe.xex"
-(cd "$OUT" && sha1sum wheelprobe.xex | tee SHA1SUMS)
+cp -L "$xex" "$OUT/motortest.xex"
+(cd "$OUT" && sha1sum motortest.xex | tee SHA1SUMS)

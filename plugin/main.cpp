@@ -165,7 +165,7 @@ extern "C" BOOL DllMain(HANDLE Handle, DWORD Reason, PVOID Reserved) {
 	// From here on the log thread runs in this module, so it must stay loaded.
 	if (!ShimStartLog())
 		return FALSE;
-	LOG("wheelprobe 1, kernel %u, module %p\n", ShimKernelBuild(), Handle);
+	LOG("wheelprobe 2 with motor test, kernel %u, module %p\n", ShimKernelBuild(), Handle);
 	if (ShimKernelBuild() != 17559) {
 		LOG("only kernel 17559 is supported: nothing hooked\n");
 		return TRUE;
