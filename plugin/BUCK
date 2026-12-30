@@ -1,0 +1,27 @@
+load("//buck:xex.bzl", "xbox360_c_title")
+
+xbox360_c_title(
+    name = "wheelprobe",
+    srcs = [
+        "main.cpp",
+        "probe.cpp",
+        "detours_data.cpp",
+        "shim.cpp",
+        "tramp.S",
+    ],
+    cxx_compiler_flags = [
+        "-I",
+        "src/examples/wheelprobe",
+        "-Wno-everything",
+        "-Werror=return-type",
+        "-ffreestanding",
+        "-mno-altivec",
+        "-mno-vmx128",
+        "-mno-vsx",
+        "-fno-vectorize",
+        "-fno-slp-vectorize",
+        "-ferror-limit=200",
+    ],
+    deps = ["//src/sdk:crt-dll"],
+    manifest = "xex.toml",
+)

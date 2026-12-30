@@ -1,0 +1,8 @@
+# System DLL, 4 KB pages, retail-encrypted: the header shape hidforge360 uses.
+load_address = 0x90B00000
+module_flags = ["0x0000000A"]
+version = "2.0.17559.0"
+base_version = "2.0.17559.0"
+compress = true
+encrypt = "retail"
+tls_slots = 0
